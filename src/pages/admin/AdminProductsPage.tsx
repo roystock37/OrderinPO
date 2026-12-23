@@ -1,5 +1,12 @@
-import { CalendarPlus, Pencil, Plus } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import {
+  CalendarPlus,
+  ImagePlus,
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AdminLayout } from '../../components/AdminLayout';
 import { Modal } from '../../components/Modal';
 import { ProductImage } from '../../components/ProductImage';
@@ -11,6 +18,7 @@ import {
   formatRupiah,
   PRODUCT_CATEGORIES,
 } from '../../lib/format';
+import { uploadProductImage } from '../../lib/storage';
 import type { Product, ProductCategory } from '../../types';
 
 export function AdminProductsPage() {
@@ -57,7 +65,11 @@ export function AdminProductsPage() {
   const [prodUnit, setProdUnit] = useState('1 pcs');
   const [prodPrice, setProdPrice] = useState('');
   const [prodDesc, setProdDesc] = useState('');
+  const [prodImageFile, setProdImageFile] = useState<File | null>(null);
+  const [prodImagePreview, setProdImagePreview] = useState<string | null>(null);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [prodError, setProdError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Create Batch Form State
   const [batchProductId, setBatchProductId] = useState('');
@@ -72,6 +84,58 @@ export function AdminProductsPage() {
   const [priceProduct, setPriceProduct] = useState<Product | null>(null);
   const [editPriceValue, setEditPriceValue] = useState('');
   const [editPriceError, setEditPriceError] = useState<string | null>(null);
+
+  // Bersihkan object URL saat preview berubah / komponen dilepas
+  useEffect(() => {
+    return () => {
+      if (prodImagePreview) {
+        URL.revokeObjectURL(prodImagePreview);
+      }
+    };
+  }, [prodImagePreview]);
+
+  const resetProductForm = () => {
+    setProdName('');
+    setProdBrand('');
+    setProdCategory('Makanan');
+    setProdPrice('');
+    setProdUnit('1 pcs');
+    setProdDesc('');
+    setProdImageFile(null);
+    setProdImagePreview(null);
+    setProdError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setProdError('File harus berupa gambar (JPG, PNG, atau WebP).');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setProdError('Ukuran foto maksimal 2 MB.');
+      e.target.value = '';
+      return;
+    }
+
+    setProdError(null);
+    setProdImageFile(file);
+    setProdImagePreview(URL.createObjectURL(file));
+  };
+
+  const handleRemoveImage = () => {
+    setProdImageFile(null);
+    setProdImagePreview(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
 
   const openEditPriceModal = (product: Product) => {
     setPriceProduct(product);
@@ -94,9 +158,10 @@ export function AdminProductsPage() {
     }
   };
 
-  const handleCreateProduct = (e: React.FormEvent) => {
+  const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentAdmin) return;
+    if (!currentAdmin || isUploadingImage) return;
+
     const numericPrice = Number(prodPrice);
     if (prodName.trim().length < 2) {
       setProdError('Nama produk minimal 2 karakter.');
@@ -105,6 +170,21 @@ export function AdminProductsPage() {
     if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
       setProdError('Harga produk harus lebih dari Rp 0.');
       return;
+    }
+
+    setProdError(null);
+    let uploadedImageUrl: string | undefined;
+
+    if (prodImageFile) {
+      setIsUploadingImage(true);
+      const uploadResult = await uploadProductImage(prodImageFile, ownerEmail);
+      setIsUploadingImage(false);
+
+      if (!uploadResult.ok) {
+        setProdError(`Gagal mengunggah foto: ${uploadResult.error}`);
+        return;
+      }
+      uploadedImageUrl = uploadResult.url;
     }
 
     const created = addProduct(
@@ -117,17 +197,13 @@ export function AdminProductsPage() {
         description:
           prodDesc ||
           'Produk pre-order UMKM buatan segar sesuai kuota batch.',
+        imageUrl: uploadedImageUrl,
       },
       { id: currentAdmin.id, email: ownerEmail, storeSlug: currentAdmin.storeSlug }
     );
 
     setBatchProductId(created.id);
-    setProdName('');
-    setProdBrand('');
-    setProdPrice('');
-    setProdUnit('1 pcs');
-    setProdDesc('');
-    setProdError(null);
+    resetProductForm();
     setProductModalOpen(false);
     setActiveTab('products');
   };
@@ -188,7 +264,7 @@ export function AdminProductsPage() {
           <button
             type="button"
             onClick={() => {
-              setProdError(null);
+              resetProductForm();
               setProductModalOpen(true);
             }}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-700 bg-slate-900 text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -213,7 +289,7 @@ export function AdminProductsPage() {
         <button
           type="button"
           onClick={() => {
-            setProdError(null);
+            resetProductForm();
             setProductModalOpen(true);
           }}
           className="inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-lg border border-slate-700 bg-slate-900 text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
@@ -279,7 +355,7 @@ export function AdminProductsPage() {
                 type="button"
                 onClick={() => {
                   if (myProducts.length === 0) {
-                    setProdError(null);
+                    resetProductForm();
                     setProductModalOpen(true);
                   } else {
                     openBatchModal();
@@ -401,123 +477,123 @@ export function AdminProductsPage() {
 
               {/* Desktop & Wide Tablet Batch Table */}
               <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-800 text-xs font-medium text-slate-400">
-                    <th className="py-3.5 px-5 whitespace-nowrap">Produk & Batch</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">Kategori</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">Sisa Kuota</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">Tutup PO</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">Status</th>
-                    <th className="py-3.5 px-5 text-right whitespace-nowrap">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/70 text-sm">
-                  {myBatches.map((batch) => {
-                    const product = myProducts.find((p) => p.id === batch.productId);
-                    const filled = batch.quotaTotal - batch.quotaRemaining;
-                    const fillPercent = Math.round(
-                      (filled / Math.max(1, batch.quotaTotal)) * 100
-                    );
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-800 text-xs font-medium text-slate-400">
+                      <th className="py-3.5 px-5 whitespace-nowrap">Produk & Batch</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap">Kategori</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap">Sisa Kuota</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap">Tutup PO</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap">Status</th>
+                      <th className="py-3.5 px-5 text-right whitespace-nowrap">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70 text-sm">
+                    {myBatches.map((batch) => {
+                      const product = myProducts.find((p) => p.id === batch.productId);
+                      const filled = batch.quotaTotal - batch.quotaRemaining;
+                      const fillPercent = Math.round(
+                        (filled / Math.max(1, batch.quotaTotal)) * 100
+                      );
 
-                    return (
-                      <tr
-                        key={batch.id}
-                        className="hover:bg-slate-800/30 transition-colors"
-                      >
-                        <td className="py-4 px-5">
-                          <div className="flex items-center gap-3.5">
-                            <div className="w-12 h-9 rounded-md overflow-hidden shrink-0 bg-slate-900 border border-slate-800">
-                              <ProductImage
-                                src={product?.imageUrl ?? ''}
-                                alt={product?.name ?? 'Produk'}
-                                category={product?.category}
-                                className="w-full h-full"
+                      return (
+                        <tr
+                          key={batch.id}
+                          className="hover:bg-slate-800/30 transition-colors"
+                        >
+                          <td className="py-4 px-5">
+                            <div className="flex items-center gap-3.5">
+                              <div className="w-12 h-9 rounded-md overflow-hidden shrink-0 bg-slate-900 border border-slate-800">
+                                <ProductImage
+                                  src={product?.imageUrl ?? ''}
+                                  alt={product?.name ?? 'Produk'}
+                                  category={product?.category}
+                                  className="w-full h-full"
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-medium text-slate-100 whitespace-nowrap">
+                                  {product?.name ?? 'Produk'}
+                                </p>
+                                <p className="text-xs text-teal-400 mt-0.5 whitespace-nowrap">
+                                  {batch.name}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-4 px-4 text-xs text-slate-400 whitespace-nowrap">
+                            {product?.category ?? '-'}
+                          </td>
+                          <td className="py-4 px-4 min-w-[150px]">
+                            <div className="flex items-center justify-between text-xs mb-1">
+                              <span className="font-mono tabular-nums text-slate-200">
+                                {batch.quotaRemaining}/{batch.quotaTotal}
+                              </span>
+                              <span className="font-mono tabular-nums text-slate-500">
+                                {fillPercent}%
+                              </span>
+                            </div>
+                            <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${
+                                  batch.status === 'BUKA'
+                                    ? 'bg-teal-400'
+                                    : 'bg-slate-500'
+                                }`}
+                                style={{ width: `${fillPercent}%` }}
                               />
                             </div>
-                            <div className="min-w-0">
-                              <p className="font-medium text-slate-100 whitespace-nowrap">
-                                {product?.name ?? 'Produk'}
-                              </p>
-                              <p className="text-xs text-teal-400 mt-0.5 whitespace-nowrap">
-                                {batch.name}
-                              </p>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="py-4 px-4 text-xs text-slate-400 whitespace-nowrap">
-                          {product?.category ?? '-'}
-                        </td>
-                        <td className="py-4 px-4 min-w-[150px]">
-                          <div className="flex items-center justify-between text-xs mb-1">
-                            <span className="font-mono tabular-nums text-slate-200">
-                              {batch.quotaRemaining}/{batch.quotaTotal}
-                            </span>
-                            <span className="font-mono tabular-nums text-slate-500">
-                              {fillPercent}%
-                            </span>
-                          </div>
-                          <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                            <div
-                              className={`h-full rounded-full ${
-                                batch.status === 'BUKA'
-                                  ? 'bg-teal-400'
-                                  : 'bg-slate-500'
-                              }`}
-                              style={{ width: `${fillPercent}%` }}
-                            />
-                          </div>
-                        </td>
-                        <td className="py-4 px-4 text-xs text-slate-300 whitespace-nowrap">
-                          {formatDateID(batch.closeAt)}
-                        </td>
-                        <td className="py-4 px-4 whitespace-nowrap">
-                          <BatchStatusBadge status={batch.status} />
-                        </td>
-                        <td className="py-4 px-5 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-2">
-                            {batch.status !== 'SELESAI' ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => toggleBatchStatus(batch.id, ownerEmail)}
-                                  className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
-                                    batch.status === 'BUKA'
-                                      ? 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
-                                      : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
-                                  }`}
-                                >
-                                  {batch.status === 'BUKA' ? 'Tutup Batch' : 'Buka Kembali'}
-                                </button>
+                          </td>
+                          <td className="py-4 px-4 text-xs text-slate-300 whitespace-nowrap">
+                            {formatDateID(batch.closeAt)}
+                          </td>
+                          <td className="py-4 px-4 whitespace-nowrap">
+                            <BatchStatusBadge status={batch.status} />
+                          </td>
+                          <td className="py-4 px-5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-2">
+                              {batch.status !== 'SELESAI' ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleBatchStatus(batch.id, ownerEmail)}
+                                    className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                                      batch.status === 'BUKA'
+                                        ? 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                                        : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                                    }`}
+                                  >
+                                    {batch.status === 'BUKA' ? 'Tutup Batch' : 'Buka Kembali'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      toggleBatchStatus(batch.id, ownerEmail, 'SELESAI')
+                                    }
+                                    className="px-3 py-1.5 rounded-md text-xs font-medium border border-slate-700 text-slate-300 hover:bg-slate-800 transition-colors cursor-pointer"
+                                  >
+                                    Selesai
+                                  </button>
+                                </>
+                              ) : (
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    toggleBatchStatus(batch.id, ownerEmail, 'SELESAI')
+                                    toggleBatchStatus(batch.id, ownerEmail, 'BUKA')
                                   }
-                                  className="px-3 py-1.5 rounded-md text-xs font-medium border border-slate-700 text-slate-300 hover:bg-slate-800 transition-colors cursor-pointer"
+                                  className="px-3 py-1.5 rounded-md text-xs font-medium border border-slate-700 text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors cursor-pointer"
                                 >
-                                  Selesai
+                                  Buka Ulang
                                 </button>
-                              </>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  toggleBatchStatus(batch.id, ownerEmail, 'BUKA')
-                                }
-                                className="px-3 py-1.5 rounded-md text-xs font-medium border border-slate-700 text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors cursor-pointer"
-                              >
-                                Buka Ulang
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </>
           )}
         </section>
@@ -535,7 +611,7 @@ export function AdminProductsPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setProdError(null);
+                  resetProductForm();
                   setProductModalOpen(true);
                 }}
                 className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-400 text-slate-950 text-xs font-semibold hover:bg-teal-300 transition-colors cursor-pointer"
@@ -610,88 +686,88 @@ export function AdminProductsPage() {
 
               {/* Desktop & Wide Tablet Product Table */}
               <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-800 text-xs font-medium text-slate-400">
-                    <th className="py-3.5 px-5 whitespace-nowrap">Produk</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">Kategori</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">Satuan</th>
-                    <th className="py-3.5 px-4 text-right whitespace-nowrap">Harga</th>
-                    <th className="py-3.5 px-4 text-right whitespace-nowrap">Total Batch</th>
-                    <th className="py-3.5 px-5 text-right whitespace-nowrap">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/70 text-sm">
-                  {myProducts.map((product) => {
-                    const batchCount = myBatches.filter(
-                      (b) => b.productId === product.id
-                    ).length;
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-800 text-xs font-medium text-slate-400">
+                      <th className="py-3.5 px-5 whitespace-nowrap">Produk</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap">Kategori</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap">Satuan</th>
+                      <th className="py-3.5 px-4 text-right whitespace-nowrap">Harga</th>
+                      <th className="py-3.5 px-4 text-right whitespace-nowrap">Total Batch</th>
+                      <th className="py-3.5 px-5 text-right whitespace-nowrap">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70 text-sm">
+                    {myProducts.map((product) => {
+                      const batchCount = myBatches.filter(
+                        (b) => b.productId === product.id
+                      ).length;
 
-                    return (
-                      <tr
-                        key={product.id}
-                        className="hover:bg-slate-800/30 transition-colors"
-                      >
-                        <td className="py-4 px-5">
-                          <div className="flex items-center gap-3.5">
-                            <div className="w-12 h-9 rounded-md overflow-hidden shrink-0 bg-slate-900 border border-slate-800">
-                              <ProductImage
-                                src={product.imageUrl}
-                                alt={product.name}
-                                category={product.category}
-                                className="w-full h-full"
-                              />
+                      return (
+                        <tr
+                          key={product.id}
+                          className="hover:bg-slate-800/30 transition-colors"
+                        >
+                          <td className="py-4 px-5">
+                            <div className="flex items-center gap-3.5">
+                              <div className="w-12 h-9 rounded-md overflow-hidden shrink-0 bg-slate-900 border border-slate-800">
+                                <ProductImage
+                                  src={product.imageUrl}
+                                  alt={product.name}
+                                  category={product.category}
+                                  className="w-full h-full"
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-medium text-slate-100 whitespace-nowrap">
+                                  {product.name}
+                                </p>
+                                <p className="text-xs text-slate-400 mt-0.5 whitespace-nowrap">
+                                  {product.brandName}
+                                </p>
+                              </div>
                             </div>
-                            <div className="min-w-0">
-                              <p className="font-medium text-slate-100 whitespace-nowrap">
-                                {product.name}
-                              </p>
-                              <p className="text-xs text-slate-400 mt-0.5 whitespace-nowrap">
-                                {product.brandName}
-                              </p>
+                          </td>
+                          <td className="py-4 px-4 text-xs text-slate-300 whitespace-nowrap">
+                            {product.category}
+                          </td>
+                          <td className="py-4 px-4 text-xs text-slate-400 whitespace-nowrap">
+                            {product.unitLabel}
+                          </td>
+                          <td className="py-4 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <span className="font-mono tabular-nums font-medium text-slate-100">
+                                {formatRupiah(product.price)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => openEditPriceModal(product)}
+                                title={`Ubah harga ${product.name}`}
+                                aria-label={`Ubah harga ${product.name}`}
+                                className="p-1 rounded text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition-colors cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
                             </div>
-                          </div>
-                        </td>
-                        <td className="py-4 px-4 text-xs text-slate-300 whitespace-nowrap">
-                          {product.category}
-                        </td>
-                        <td className="py-4 px-4 text-xs text-slate-400 whitespace-nowrap">
-                          {product.unitLabel}
-                        </td>
-                        <td className="py-4 px-4 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center justify-end gap-1.5">
-                            <span className="font-mono tabular-nums font-medium text-slate-100">
-                              {formatRupiah(product.price)}
-                            </span>
+                          </td>
+                          <td className="py-4 px-4 text-right font-mono tabular-nums text-slate-300 whitespace-nowrap">
+                            {batchCount}
+                          </td>
+                          <td className="py-4 px-5 text-right whitespace-nowrap">
                             <button
                               type="button"
-                              onClick={() => openEditPriceModal(product)}
-                              title={`Ubah harga ${product.name}`}
-                              aria-label={`Ubah harga ${product.name}`}
-                              className="p-1 rounded text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition-colors cursor-pointer"
+                              onClick={() => openBatchModal(product.id)}
+                              className="px-3 py-1.5 rounded-md text-xs font-medium border border-teal-500/35 bg-teal-500/10 text-teal-300 hover:bg-teal-500/20 transition-colors cursor-pointer"
                             >
-                              <Pencil className="w-3.5 h-3.5" />
+                              + Buat Batch
                             </button>
-                          </div>
-                        </td>
-                        <td className="py-4 px-4 text-right font-mono tabular-nums text-slate-300 whitespace-nowrap">
-                          {batchCount}
-                        </td>
-                        <td className="py-4 px-5 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => openBatchModal(product.id)}
-                            className="px-3 py-1.5 rounded-md text-xs font-medium border border-teal-500/35 bg-teal-500/10 text-teal-300 hover:bg-teal-500/20 transition-colors cursor-pointer"
-                          >
-                            + Buat Batch
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </>
           )}
         </section>
@@ -700,7 +776,10 @@ export function AdminProductsPage() {
       {/* Modal: Tambah Produk */}
       <Modal
         open={productModalOpen}
-        onClose={() => setProductModalOpen(false)}
+        onClose={() => {
+          if (isUploadingImage) return;
+          setProductModalOpen(false);
+        }}
         title="Tambah Produk UMKM"
         description={`Produk otomatis terikat ke akun ${ownerEmail || currentAdmin?.email || ''}.`}
       >
@@ -710,6 +789,71 @@ export function AdminProductsPage() {
               {prodError}
             </div>
           )}
+
+          {/* Upload Foto Produk */}
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+              Foto Produk (Opsional)
+            </label>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={handleImageChange}
+              className="hidden"
+            />
+            {prodImagePreview ? (
+              <div className="flex items-center gap-3 p-2.5 rounded-lg bg-[#0B1120] border border-slate-700">
+                <img
+                  src={prodImagePreview}
+                  alt="Preview foto produk"
+                  className="w-16 h-16 rounded-md object-cover border border-slate-800 shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium text-slate-200 truncate">
+                    {prodImageFile?.name}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    {prodImageFile
+                      ? `${(prodImageFile.size / 1024).toFixed(0)} KB`
+                      : ''}
+                  </p>
+                  <div className="flex items-center gap-2 mt-2">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="text-[11px] font-medium text-teal-400 hover:text-teal-300 cursor-pointer"
+                    >
+                      Ganti Foto
+                    </button>
+                    <span className="text-slate-600">·</span>
+                    <button
+                      type="button"
+                      onClick={handleRemoveImage}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Hapus
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="w-full flex flex-col items-center justify-center gap-1.5 py-5 px-4 rounded-lg border border-dashed border-slate-700 bg-[#0B1120] hover:border-teal-500/60 hover:bg-slate-900/60 transition-colors cursor-pointer"
+              >
+                <ImagePlus className="w-5 h-5 text-teal-400" />
+                <span className="text-xs font-medium text-slate-200">
+                  Klik untuk unggah foto produk
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  JPG, PNG, atau WebP (maks. 2 MB)
+                </span>
+              </button>
+            )}
+          </div>
 
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1.5">
@@ -802,16 +946,19 @@ export function AdminProductsPage() {
           <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
             <button
               type="button"
+              disabled={isUploadingImage}
               onClick={() => setProductModalOpen(false)}
-              className="w-full sm:w-auto h-11 sm:h-9 px-4 rounded-lg border border-slate-700 text-xs font-medium text-slate-300 hover:bg-slate-800 cursor-pointer"
+              className="w-full sm:w-auto h-11 sm:h-9 px-4 rounded-lg border border-slate-700 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="w-full sm:w-auto h-11 sm:h-9 px-4 rounded-lg bg-teal-400 text-slate-950 text-xs font-semibold hover:bg-teal-300 cursor-pointer"
+              disabled={isUploadingImage}
+              className="w-full sm:w-auto h-11 sm:h-9 px-4 rounded-lg bg-teal-400 text-slate-950 text-xs font-semibold hover:bg-teal-300 disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              Simpan Produk
+              {isUploadingImage && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>{isUploadingImage ? 'Mengunggah foto...' : 'Simpan Produk'}</span>
             </button>
           </div>
         </form>
