@@ -1,0 +1,6 @@
+{
+  "name": "OrderinPO",
+  "description": "Katalog & Manajemen Pesanan Pre-Order UMKM berbasis batch dengan pelacakan status dan dasbor admin.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
