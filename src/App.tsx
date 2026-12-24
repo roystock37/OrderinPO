@@ -14,6 +14,7 @@ import { AdminLoginPage } from './pages/admin/AdminLoginPage';
 import { AdminOrdersPage } from './pages/admin/AdminOrdersPage';
 import { AdminProductsPage } from './pages/admin/AdminProductsPage';
 import { AdminReportsPage } from './pages/admin/AdminReportsPage';
+import { AdminResetPasswordPage } from './pages/admin/AdminResetPasswordPage';
 import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { CheckoutPage } from './pages/CheckoutPage';
@@ -50,6 +51,10 @@ export default function App() {
             <Route path="/checkout/:batchId" element={<CheckoutPage />} />
             <Route path="/cek-pesanan" element={<OrderTrackingPage />} />
             <Route path="/admin/login" element={<AdminLoginPage />} />
+            <Route
+              path="/admin/reset-password"
+              element={<AdminResetPasswordPage />}
+            />
             <Route path="/admin" element={<AdminDashboardPage />} />
             <Route path="/admin/products" element={<AdminProductsPage />} />
             <Route path="/admin/orders" element={<AdminOrdersPage />} />
